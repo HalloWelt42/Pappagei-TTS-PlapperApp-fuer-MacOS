@@ -28,6 +28,10 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Optional
 
+# Modelle liegen in der Modellablage des Maschinenraums, dem einen Ort für alle Modelle des Rechners (vor jedem Import
+# von Hugging Face setzen); eine eigene Vorgabe in der Umgebung geht vor.
+os.environ.setdefault("HF_HUB_CACHE", str(Path.home() / "Maschinenraum" / "modelle" / "huggingface"))
+
 import uvicorn
 from fastapi import FastAPI, HTTPException, Query
 from pydantic import BaseModel, Field
@@ -94,7 +98,7 @@ async def lifespan(_: FastAPI):
 
 
 # Keep in sync with VERSION in scripts/make_app.sh.
-API_VERSION = "0.4.0"
+API_VERSION = "0.4.1"
 
 API_DESCRIPTION = """\
 Lokale Schnittstelle der pappagei-App: Text-zu-Sprache mit Qwen3-TTS auf
