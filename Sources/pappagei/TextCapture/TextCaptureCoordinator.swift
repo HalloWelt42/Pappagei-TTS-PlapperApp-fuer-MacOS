@@ -1,7 +1,7 @@
 import AppKit
 
 /// Captures the user's selected text. Strategy:
-///  1. Require Accessibility permission (otherwise abort cleanly — no key simulation,
+///  1. Require Accessibility permission (otherwise abort cleanly - no key simulation,
 ///     so no system error beep).
 ///  2. Read the selection via the Accessibility API from the target app (the
 ///     frontmost non-self app, or the last active one if our menu took focus).

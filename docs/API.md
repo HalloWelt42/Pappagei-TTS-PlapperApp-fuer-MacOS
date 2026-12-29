@@ -24,15 +24,13 @@ Das Backend läuft, sobald die App gestartet ist; eigenständig startet es
 
 | Methode | Pfad | Zweck |
 |---|---|---|
-| GET | `/health` | Zustand von Dienst und Modell |
-| POST | `/warmup` | Modell laden und aufwärmen |
-| GET | `/voices` | Sprecher und eigene Stimmen auflisten |
+| GET | `/health` | Zustand des Dienstes und der Leitstelle |
+| GET | `/voices` | Eigene Stimmen auflisten |
 | POST | `/voices/import` | Eigene Stimme aus Aufnahme anlegen |
 | DELETE | `/voices/{vid}` | Eigene Stimme löschen |
-| POST | `/model/switch` | TTS-Modell wechseln |
 | POST | `/synthesize` | Text in Audio umwandeln (Stream) |
 | POST | `/export` | Gesamttext als fertige Audiodatei (WAV oder MP3) |
-| POST | `/title` | Kurzen Titel für den Text erzeugen (optional, per LLM) |
+| POST | `/title` | Kurzen Titel für den Text bilden |
 | POST | `/speak` | Text von der App vorlesen lassen |
 | POST | `/speak/stop` | Wiedergabe der App stoppen |
 | GET | `/speak/next` | Kommando abholen (intern, Long-Poll) |
@@ -41,7 +39,7 @@ Das Backend läuft, sobald die App gestartet ist; eigenständig startet es
 
 ### GET /health
 
-Antwortet sofort, auch während Synthese oder Modell-Download.
+Antwortet sofort mit dem Ergebnis der letzten Prüfung (alle 10 Sekunden).
 
 ```bash
 curl -s http://127.0.0.1:8765/health
@@ -50,24 +48,17 @@ curl -s http://127.0.0.1:8765/health
 ```json
 {
   "status": "ok",
-  "model": "0.6b",
+  "model": "klangwerk-klonen-8bit",
   "loaded": true,
-  "loading": false,
-  "download_bytes": null,
+  "detail": "",
   "sample_rate": 24000
 }
 ```
 
-- `loaded`: das Modell ist sprechbereit.
-- `loading`: ein Modell lädt gerade (oder lädt herunter). Solange es true ist,
-  zeigt `download_bytes` die im Cache liegende Datenmenge; wächst der Wert
-  zwischen zwei Abfragen, läuft ein Download.
-
-### POST /warmup
-
-Lädt das aktive Modell (falls nötig) und spricht einen kurzen Probelauf.
-Blockiert, bis das Modell bereit ist - beim allerersten Aufruf inklusive
-Download. Antwort: `{"warmup_seconds": 1.93, "sample_rate": 24000}`.
+- `model`: der Sprechdienst der Leitstelle.
+- `loaded`: die Leitstelle ist erreichbar und bietet den Dienst an. Er startet
+  erst beim Vorlesen, die erste Ausgabe kann deshalb etwas dauern.
+- `detail`: warum gerade nicht gesprochen werden kann, sonst leer.
 
 ## Stimmen
 
@@ -79,22 +70,19 @@ curl -s http://127.0.0.1:8765/voices
 
 ```json
 {
-  "model": "0.6b",
-  "speakers": ["Chelsie", "Ethan", "Vivian"],
   "custom": [
     {
       "id": "9f7305e1",
       "name": "Meine Stimme",
       "ref_audio": "/Users/.../pappagei/voices/9f7305e1.wav",
-      "ref_text": null,
-      "speaker": "Chelsie"
+      "ref_text": null
     }
   ]
 }
 ```
 
-Eingebaute Sprecher werden in `/synthesize` über ihren Namen angesprochen,
-eigene Stimmen über `id` oder `name`.
+In `/synthesize` werden Stimmen über `id` oder `name` angesprochen; ohne Angabe
+spricht die erste.
 
 ### POST /voices/import
 
@@ -115,39 +103,20 @@ Antwort: das angelegte Stimmen-Objekt (siehe oben), inklusive vergebener `id`.
 Entfernt die Stimme samt hinterlegter Aufnahme. `404`, wenn es die Id nicht
 gibt. Antwort: `{"deleted": "9f7305e1"}`.
 
-## Modelle
-
-### POST /model/switch
-
-Wechselt zwischen `0.6b` (schnell, Standard) und `1.7b` (höhere Qualität).
-Der Modell-Schlüssel kommt als Query-Parameter. Blockiert, bis das Modell
-bereit ist; beim ersten Wechsel auf ein noch nicht heruntergeladenes Modell
-entsprechend lange (Fortschritt über `GET /health` beobachtbar).
-
-```bash
-curl -s -X POST 'http://127.0.0.1:8765/model/switch?model=1.7b'
-```
-
-Antwort: `{"model": "1.7b"}` - `400` bei unbekanntem Schlüssel.
-
 ## Synthese
 
 ### POST /synthesize
 
-Wandelt Text in Audio um und **streamt** die Rohdaten, noch während das
-Modell erzeugt: erste Bytes kommen nach unter einer Sekunde, nicht erst am
-Ende.
+Wandelt Text in Audio um und **streamt** die Rohdaten, noch während der
+Dienst rechnet: Ist er geladen, kommen erste Bytes nach etwa einer halben
+Sekunde.
 
 Body (nur `text` ist Pflicht):
 
 | Feld | Typ | Bedeutung |
 |---|---|---|
 | `text` | string | Der zu sprechende Text. |
-| `voice` | string | Sprecher-Name oder Id/Name einer eigenen Stimme. |
-| `model` | string | `0.6b` oder `1.7b`; lädt bei Bedarf um. |
-| `speed` | number | Modellseitiger Tempo-Faktor; wirkt praktisch kaum. |
-| `temperature` | number | Sampling-Temperatur (etwa 0.3 bis 1.0). |
-| `repetition_penalty` | number | Wiederholungs-Strafe (etwa 1.0 bis 1.3). |
+| `voice` | string | Id oder Name einer eigenen Stimme. |
 
 **Audio-Format der Antwort:** PCM, 16 Bit signed little-endian, mono,
 Abtastrate laut `/health` (Standard 24000 Hz); `Content-Type:
@@ -157,16 +126,14 @@ Weiterverarbeiten Abtastrate und Format selbst angeben:
 ```bash
 curl -s -X POST http://127.0.0.1:8765/synthesize \
   -H 'Content-Type: application/json' \
-  -d '{"text": "Hallo, das ist ein Test.", "voice": "Chelsie"}' \
+  -d '{"text": "Hallo, das ist ein Test.", "voice": "Meine Stimme"}' \
   | ffmpeg -loglevel error -f s16le -ar 24000 -ac 1 -i - hallo.wav
 ```
 
-Fehler: `400` bei leerem Text oder unbekanntem Modell-Schlüssel (kommt vor
-dem Stream, nie mittendrin). Bricht der Client die Verbindung ab, stoppt
-die Erzeugung serverseitig kurz darauf.
-
-Hinweis: Es läuft genau eine Synthese gleichzeitig (das Modell ist an einen
-Thread gebunden); parallele Aufrufe werden nacheinander bedient.
+Fehler: `400` bei leerem Text, `404` bei unbekannter Stimme, `503` ohne
+erreichbare Leitstelle; andere Fehler der Leitstelle kommen mit ihrem Status und
+Text. Bis zum ersten Ton kommt ein Fehler immer als Antwort, nie als leerer
+Stream. Bricht der Client die Verbindung ab, endet auch der Auftrag.
 
 ## Export
 
@@ -181,11 +148,8 @@ Body (nur `text` ist Pflicht):
 | Feld | Typ | Bedeutung |
 |---|---|---|
 | `text` | string | Der Gesamttext. |
-| `voice` | string | Sprecher-Name oder Id/Name einer eigenen Stimme. |
-| `model` | string | `0.6b` oder `1.7b`; lädt bei Bedarf um. |
+| `voice` | string | Id oder Name einer eigenen Stimme. |
 | `format` | string | `mp3` oder `wav`. Ohne Angabe MP3, wenn ffmpeg vorhanden ist, sonst WAV. |
-| `temperature` | number | Sampling-Temperatur (etwa 0.3 bis 1.0). |
-| `repetition_penalty` | number | Wiederholungs-Strafe (etwa 1.0 bis 1.3). |
 
 Die Ausgabe ist in natürlichem Tempo; das Tempo der App ist eine reine
 Wiedergabe-Streckung und wird bewusst nicht in die Datei geschrieben.
@@ -203,34 +167,28 @@ zurückgestuft - das tatsächliche Format steht im Antwort-Header.
 ```bash
 curl -s -X POST http://127.0.0.1:8765/export \
   -H 'Content-Type: application/json' \
-  -d '{"text": "Ein längerer Text.", "voice": "Chelsie", "format": "mp3"}' \
+  -d '{"text": "Ein längerer Text.", "voice": "Meine Stimme", "format": "mp3"}' \
   -o gesamttext.mp3
 ```
 
-Fehler: `400` bei leerem Text, unbekanntem Format oder Modell-Schlüssel;
-`413` ab 50000 Zeichen.
+Fehler: wie bei `/synthesize`, dazu `400` bei unbekanntem Format und `413` ab
+50000 Zeichen.
 
 ## Titel
 
 ### POST /title
 
-Erzeugt einen kurzen Titel (2 bis 6 Wörter) für den Text - **optional** und
-best-effort. Der Endpunkt fragt einen lokalen, OpenAI-kompatiblen LLM-Dienst
-(Standard `http://127.0.0.1:1234/v1`, per Umgebungsvariable
-`PAPPAGEI_LLM_BASE_URL` einstellbar; das Modell wahlweise fest über
-`PAPPAGEI_LLM_MODEL`, sonst das erste dort geladene).
-
-Ist kein Modell erreichbar oder antwortet es nicht, kommt `title: null` zurück
-(kein Fehler) - die App lässt den Titel dann einfach leer.
+Nimmt die ersten Wörter des ersten Satzes als Titel, die App schlägt ihn als
+Dateinamen vor. Bei leerem Text kommt `title: null`.
 
 ```bash
 curl -s -X POST http://127.0.0.1:8765/title \
   -H 'Content-Type: application/json' \
-  -d '{"text": "Ein Text über Katzen und ihre Gewohnheiten."}'
+  -d '{"text": "Katzen schlafen viel. Sie jagen nachts."}'
 ```
 
 ```json
-{"title": "Katzen und ihre Gewohnheiten", "model": "lokales-modell"}
+{"title": "Katzen schlafen viel"}
 ```
 
 ## Vorlese-Brücke
@@ -281,7 +239,7 @@ gehalten (neuester Auftrag gewinnt).
 Fehler kommen als JSON im FastAPI-Format:
 
 ```json
-{"detail": "unknown model 'xl'; choose ['0.6b', '1.7b']"}
+{"detail": "unbekannte Stimme 'xl'"}
 ```
 
 Validierungsfehler (falscher Body-Aufbau) liefern `422` mit einer

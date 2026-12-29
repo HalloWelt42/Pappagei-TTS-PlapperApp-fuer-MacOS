@@ -49,7 +49,7 @@ struct VoiceManagerView: View {
             GroupBox("Neue Stimme aus Aufnahme") {
                 VStack(alignment: .leading, spacing: 8) {
                     HStack {
-                        Button("Audio wählen …") { pickFile() }
+                        Button("Audio wählen ...") { pickFile() }
                         Text(pickedURL?.lastPathComponent ?? "keine Datei")
                             .foregroundStyle(.secondary)
                             .lineLimit(1)
@@ -57,7 +57,7 @@ struct VoiceManagerView: View {
                     }
                     TextField("Name", text: $name)
                     HStack {
-                        Button(busy ? "Importiere …" : "Importieren") { startImport() }
+                        Button(busy ? "Importiere ..." : "Importieren") { startImport() }
                             .disabled(busy || pickedURL == nil || name.isEmpty)
                         if !message.isEmpty {
                             Text(message).font(.caption).foregroundStyle(.secondary)
@@ -74,7 +74,7 @@ struct VoiceManagerView: View {
             }
             .disabled(c.selectedVoice.isEmpty)
 
-            Text("Tipp: ~5-10s klar gesprochen, ein Sprecher, wenig Störgeräusch. WAV oder mp3. Kein Transkript nötig — Qwen klont direkt aus dem Audio.")
+            Text("Tipp: ~5-10s klar gesprochen, ein Sprecher, wenig Störgeräusch. WAV oder mp3. Ein Transkript ist nicht nötig.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
         }
@@ -100,7 +100,7 @@ struct VoiceManagerView: View {
         busy = true
         message = ""
         Task {
-            let ok = await c.importVoice(name: name, path: url.path, transcript: nil, speaker: "Chelsie")
+            let ok = await c.importVoice(name: name, path: url.path, transcript: nil)
             busy = false
             message = ok ? "Importiert und ausgewählt." : "Import fehlgeschlagen."
             if ok {

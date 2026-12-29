@@ -1,15 +1,13 @@
 #!/usr/bin/env bash
-# pappagei — One-shot installer for macOS (Apple Silicon).
+# pappagei - One-shot installer for macOS (Apple Silicon).
 #
-#   ./install.sh             full setup including the ~1.2 GB model download
-#   ./install.sh --no-model  skip the model download (loads on first start)
+#   ./install.sh
 #
 # Idempotent: safe to re-run.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")" && pwd)"
 cd "$ROOT"
-SKIP_MODEL="${1:-}"
 
 step() { printf "\n==> %s\n" "$1"; }
 fail() { printf "\nFEHLER: %s\n" "$1" >&2; exit 1; }
@@ -23,9 +21,9 @@ python3 -c 'import sys; sys.exit(0 if sys.version_info[:2] >= (3, 10) else 1)' \
 SWIFTV="$(swift --version 2>&1)"; SWIFTV="${SWIFTV%%$'\n'*}"
 echo "OK: $(uname -m), ${SWIFTV}, $(python3 --version 2>&1)"
 if command -v ffmpeg >/dev/null 2>&1; then
-    echo "ffmpeg: vorhanden (mp3-Stimmproben möglich)"
+    echo "ffmpeg: vorhanden (Sichern als MP3 möglich)"
 else
-    echo "Hinweis: ffmpeg fehlt - für mp3-Referenzen optional 'brew install ffmpeg' (WAV geht immer)."
+    echo "Hinweis: ffmpeg fehlt - zum Sichern als MP3 optional 'brew install ffmpeg' (WAV geht immer)."
 fi
 
 step "2/5  Python-Umgebung anlegen (backend/.venv)"
@@ -36,7 +34,7 @@ venv_broken() {
     local py="backend/.venv/bin/python"
     [ -x "$py" ] || return 0
     "$py" -c 'import sys' >/dev/null 2>&1 || return 0
-    "$py" -c 'import mlx_audio, fastapi, uvicorn' >/dev/null 2>&1 || return 0
+    "$py" -c 'import fastapi, httpx, uvicorn, yaml' >/dev/null 2>&1 || return 0
     return 1
 }
 if [ -d backend/.venv ]; then
@@ -51,15 +49,19 @@ fi
 python3 -m venv backend/.venv
 backend/.venv/bin/python -m pip install --quiet --upgrade pip
 backend/.venv/bin/pip install -r backend/requirements.txt
-backend/.venv/bin/python -c 'import mlx_audio, fastapi, uvicorn' >/dev/null 2>&1 \
+backend/.venv/bin/python -c 'import fastapi, httpx, uvicorn, yaml' >/dev/null 2>&1 \
     || fail "Python-Umgebung konnte nicht eingerichtet werden (siehe Meldungen oben)."
 
-step "3/5  Sprachmodell vorbereiten (Base 0.6B, ~1.2 GB)"
-if [ "$SKIP_MODEL" = "--no-model" ]; then
-    echo "übersprungen (--no-model) - wird beim ersten Start automatisch geladen."
+step "3/5  Zugang zur Leitstelle prüfen"
+settings="$HOME/Library/Application Support/pappagei/leitstelle.json"
+if [ -f "$settings" ]; then
+    ( cd backend && .venv/bin/python -c '
+import asyncio
+from leitstelle import Leitstelle
+l = Leitstelle(); asyncio.run(l.check())
+print("OK: Leitstelle bietet " + l.service if l.available else "Hinweis: " + l.detail)' )
 else
-    ( cd backend && TOKENIZERS_PARALLELISM=false .venv/bin/python -c \
-        "from tts_engine import Engine; e=Engine(); e.load(); print('Modell bereit:', e.model_key)" )
+    echo "Hinweis: Es fehlt $settings - Aufbau siehe README, Abschnitt Leitstelle."
 fi
 
 step "4/5  App bauen und nach /Applications installieren"
@@ -78,5 +80,5 @@ pappagei ist eingerichtet.
 
   Selbsttest (optional):  (cd backend && .venv/bin/python selftest.py)
 
-Stimme, Modell und Tempo im Menü. Eigene Stimme über "Stimme verwalten".
+Stimme und Tempo im Menü. Eigene Stimme über "Stimme verwalten".
 EOF

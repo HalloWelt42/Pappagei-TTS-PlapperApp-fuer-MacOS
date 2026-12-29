@@ -8,9 +8,6 @@ import UniformTypeIdentifiers
 struct ExportSource: Equatable {
     let text: String
     let voice: String
-    let model: String
-    let temperature: Double
-    let repetitionPenalty: Double
 }
 
 /// Owns the "save the current utterance as an audio file" flow: generate once
@@ -22,7 +19,7 @@ final class AudioExporter: ObservableObject {
     static let shared = AudioExporter()
 
     struct Meta: Equatable {
-        var title: String?        // nil while pending, or when no LLM is available
+        var title: String?        // nil while pending
         var titlePending: Bool
         var duration: Double      // seconds
         var bytes: Int
@@ -87,10 +84,7 @@ final class AudioExporter: ObservableObject {
                 let result = try await self.client.exportAudio(
                     text: source.text,
                     voice: source.voice.isEmpty ? nil : source.voice,
-                    model: source.model,
-                    format: nil,                       // server picks MP3 if it can, else WAV
-                    temperature: source.temperature,
-                    repetitionPenalty: source.repetitionPenalty)
+                    format: nil)                       // server picks MP3 if it can, else WAV
                 if Task.isCancelled { return }
                 let url = try self.writeTemp(result)
                 self.fileURL = url
@@ -98,7 +92,7 @@ final class AudioExporter: ObservableObject {
                                  duration: result.duration, bytes: result.data.count,
                                  format: result.format)
                 self.phase = .done
-                // The title is optional and slower; never let it hold up the file.
+                // The title is optional; never let it hold up the file.
                 await self.fillTitle(for: source)
             } catch {
                 if Task.isCancelled || (error as? URLError)?.code == .cancelled { return }

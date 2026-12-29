@@ -2,10 +2,8 @@ import Foundation
 
 struct Health: Codable {
     let status: String
-    let model: String
-    let loaded: Bool
-    let loading: Bool?          // true while a model is being loaded/downloaded
-    let download_bytes: Int?    // HF cache size for that model, grows during download
+    let loaded: Bool            // Leitstelle reachable and offering the speech service
+    let detail: String          // why speaking is not possible right now, else empty
     let sample_rate: Int
 }
 
@@ -14,12 +12,9 @@ struct CustomVoice: Codable, Identifiable, Hashable {
     let name: String
     let ref_audio: String
     let ref_text: String?
-    let speaker: String?
 }
 
 struct VoicesResponse: Codable {
-    let model: String
-    let speakers: [String]
     let custom: [CustomVoice]
 }
 
@@ -31,30 +26,22 @@ struct SpeakCommand: Codable {
 private struct SynthBody: Encodable {
     let text: String
     let voice: String?
-    let model: String?
-    let speed: Double
-    let temperature: Double?
-    let repetition_penalty: Double?
 }
 
 private struct ImportBody: Encodable {
     let name: String
     let audio_path: String
     let transcript: String?
-    let speaker: String?
 }
 
 private struct ExportBody: Encodable {
     let text: String
     let voice: String?
-    let model: String?
     let format: String?
-    let temperature: Double?
-    let repetition_penalty: Double?
 }
 
 private struct TitleBody: Encodable { let text: String }
-private struct TitleResult: Decodable { let title: String?; let model: String? }
+private struct TitleResult: Decodable { let title: String? }
 
 /// A finished audio file plus the metadata the app shows and saves with.
 struct ExportResult {
@@ -74,8 +61,23 @@ final class TTSClient: NSObject, URLSessionDataDelegate {
     private var onData: [Int: (Data) -> Void] = [:]
     private var onDone: [Int: (Error?) -> Void] = [:]
     private var statusOK: [Int: Bool] = [:]
+    private var errorBody: [Int: Data] = [:]
 
-    struct ServerError: Error { let message: String }
+    /// An error answer of the sidecar; the message is meant for the user.
+    struct ServerError: Error {
+        let message: String
+
+        init(message: String) { self.message = message }
+
+        init(body: Data) {
+            struct Answer: Decodable { let detail: String }
+            message = (try? JSONDecoder().decode(Answer.self, from: body))?.detail ?? "Fehler bei der Synthese"
+        }
+    }
+
+    /// The Leitstelle may have to start the speech service or let another job
+    /// finish first, so waiting for the first audio must not time out early.
+    private static let speechTimeout: TimeInterval = 900
 
     func health(timeout: TimeInterval = 60) async -> Health? {
         var req = URLRequest(url: base.appending(path: "health"))
@@ -84,18 +86,13 @@ final class TTSClient: NSObject, URLSessionDataDelegate {
         return try? JSONDecoder().decode(Health.self, from: data)
     }
 
-    @discardableResult
-    func warmup() async -> Bool {
-        (try? await post("warmup", body: Optional<Int>.none)) != nil
-    }
-
     func voices() async -> VoicesResponse? {
         guard let data = try? await get("voices") else { return nil }
         return try? JSONDecoder().decode(VoicesResponse.self, from: data)
     }
 
-    func importVoice(name: String, audioPath: String, transcript: String?, speaker: String?) async -> CustomVoice? {
-        let body = ImportBody(name: name, audio_path: audioPath, transcript: transcript, speaker: speaker)
+    func importVoice(name: String, audioPath: String, transcript: String?) async -> CustomVoice? {
+        let body = ImportBody(name: name, audio_path: audioPath, transcript: transcript)
         guard let data = try? await post("voices/import", body: body) else { return nil }
         return try? JSONDecoder().decode(CustomVoice.self, from: data)
     }
@@ -116,40 +113,24 @@ final class TTSClient: NSObject, URLSessionDataDelegate {
         return try? JSONDecoder().decode(SpeakCommand.self, from: data)
     }
 
-    /// Ask the sidecar to load `key` now (instead of lazily on the next read).
-    /// Generous timeout: a first-time switch downloads the model.
-    func switchModel(_ key: String) async -> Bool {
-        var comps = URLComponents(url: base.appending(path: "model/switch"),
-                                  resolvingAgainstBaseURL: false)!
-        comps.queryItems = [URLQueryItem(name: "model", value: key)]
-        guard let url = comps.url else { return false }
-        var req = URLRequest(url: url)
-        req.httpMethod = "POST"
-        req.timeoutInterval = 1800
-        guard let (_, resp) = try? await URLSession.shared.data(for: req) else { return false }
-        return (resp as? HTTPURLResponse)?.statusCode == 200
-    }
-
     /// Render the whole text into a finished audio file (WAV or MP3). Unlike
     /// `synthesizeStream`, this returns once the complete file is ready. The
     /// timeout is deliberately generous: long texts take a while, and the whole
     /// body arrives at the end, so a short idle timeout would abort a valid run.
-    func exportAudio(text: String, voice: String?, model: String?, format: String?,
-                     temperature: Double?, repetitionPenalty: Double?) async throws -> ExportResult {
+    func exportAudio(text: String, voice: String?, format: String?) async throws -> ExportResult {
         var req = URLRequest(url: base.appending(path: "export"))
         req.httpMethod = "POST"
         req.timeoutInterval = 3600
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         req.httpBody = try JSONEncoder().encode(
-            ExportBody(text: text, voice: voice, model: model, format: format,
-                       temperature: temperature, repetition_penalty: repetitionPenalty)
+            ExportBody(text: text, voice: voice, format: format)
         )
         let (data, resp) = try await URLSession.shared.data(for: req)
         guard let http = resp as? HTTPURLResponse else {
             throw ServerError(message: "keine Antwort vom Dienst")
         }
         guard http.statusCode == 200 else {
-            throw ServerError(message: "Dienst meldete Status \(http.statusCode)")
+            throw ServerError(body: data)
         }
         let fmt = http.value(forHTTPHeaderField: "X-Audio-Format") ?? "wav"
         let duration = Double(http.value(forHTTPHeaderField: "X-Audio-Duration-Seconds") ?? "") ?? 0
@@ -157,8 +138,8 @@ final class TTSClient: NSObject, URLSessionDataDelegate {
         return ExportResult(data: data, format: fmt, duration: duration, sampleRate: rate)
     }
 
-    /// Ask for a short title. Best-effort: returns nil when no LLM is available
-    /// or anything goes wrong, so the caller can simply leave the title empty.
+    /// Ask for a short title. Best-effort: returns nil when anything goes wrong,
+    /// so the caller can simply leave the title empty.
     func generateTitle(text: String) async -> String? {
         var req = URLRequest(url: base.appending(path: "title"))
         req.httpMethod = "POST"
@@ -177,19 +158,13 @@ final class TTSClient: NSObject, URLSessionDataDelegate {
     func synthesizeStream(
         text: String,
         voice: String?,
-        model: String?,
-        speed: Double,
-        temperature: Double?,
-        repetitionPenalty: Double?,
         onChunk: @escaping (Data) -> Void
     ) async throws {
         var req = URLRequest(url: base.appending(path: "synthesize"))
         req.httpMethod = "POST"
+        req.timeoutInterval = Self.speechTimeout
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        req.httpBody = try JSONEncoder().encode(
-            SynthBody(text: text, voice: voice, model: model, speed: speed,
-                      temperature: temperature, repetition_penalty: repetitionPenalty)
-        )
+        req.httpBody = try JSONEncoder().encode(SynthBody(text: text, voice: voice))
         let task = streamSession.dataTask(with: req)
         let id = task.taskIdentifier
         try await withTaskCancellationHandler {
@@ -222,6 +197,7 @@ final class TTSClient: NSObject, URLSessionDataDelegate {
         lock.lock()
         let ok = statusOK[dataTask.taskIdentifier] ?? true
         let handler = onData[dataTask.taskIdentifier]
+        if !ok { errorBody[dataTask.taskIdentifier, default: Data()].append(data) }
         lock.unlock()
         if ok { handler?(data) }
     }
@@ -234,9 +210,10 @@ final class TTSClient: NSObject, URLSessionDataDelegate {
         onData[id] = nil
         onDone[id] = nil
         statusOK[id] = nil
+        let body = errorBody.removeValue(forKey: id) ?? Data()
         lock.unlock()
         if !ok && error == nil {
-            done?(ServerError(message: "sidecar returned an error status"))
+            done?(ServerError(body: body))
         } else {
             done?(error)
         }

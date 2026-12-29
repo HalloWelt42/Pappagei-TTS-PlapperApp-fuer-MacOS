@@ -7,13 +7,7 @@ struct MenuBarView: View {
     @ObservedObject private var exporter = AudioExporter.shared
     @Environment(\.openWindow) private var openWindow
     @State private var axTrusted = AccessibilityPermission.isTrusted
-    @State private var showAdvanced = false
     private let axTimer = Timer.publish(every: 2, on: .main, in: .common).autoconnect()
-
-    private let models: [(key: String, label: String)] = [
-        ("0.6b", "0.6B (schnell)"),
-        ("1.7b", "1.7B (Qualität)"),
-    ]
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -25,9 +19,7 @@ struct MenuBarView: View {
             Divider()
             voicePicker
             manageVoicesButton
-            modelPicker
             speedRow
-            advancedSection
             if !axTrusted {
                 Divider()
                 permissionRow
@@ -50,7 +42,7 @@ struct MenuBarView: View {
                 Text(c.statusText).font(.caption).foregroundStyle(.secondary)
             }
             Spacer()
-            if [.starting, .downloadingOrLoading].contains(c.status) {
+            if [.starting, .connecting].contains(c.status) {
                 ProgressView().controlSize(.small)
             }
         }
@@ -115,7 +107,7 @@ struct MenuBarView: View {
             }
             .buttonStyle(.link)
             if c.clipboardMode {
-                Text("Kopiere Text (Cmd+C oder Rechtsklick, Kopieren) — pappagei liest ihn automatisch vor. Funktioniert überall, auch im Browser, ohne Bedienungshilfen.")
+                Text("Kopiere Text (Cmd+C oder Rechtsklick, Kopieren) - pappagei liest ihn automatisch vor. Funktioniert überall, auch im Browser, ohne Bedienungshilfen.")
                     .font(.caption2).foregroundStyle(.secondary)
             }
         }
@@ -123,16 +115,7 @@ struct MenuBarView: View {
 
     private var voicePicker: some View {
         Picker("Stimme", selection: voiceBinding) {
-            if !c.speakers.isEmpty {
-                Section("Sprecher") {
-                    ForEach(c.speakers, id: \.self) { Text($0).tag($0) }
-                }
-            }
-            if !c.customVoices.isEmpty {
-                Section("Eigene") {
-                    ForEach(c.customVoices) { Text($0.name).tag($0.id) }
-                }
-            }
+            ForEach(c.customVoices) { Text($0.name).tag($0.id) }
         }
         .pickerStyle(.menu)
     }
@@ -147,13 +130,6 @@ struct MenuBarView: View {
         .buttonStyle(.link)
     }
 
-    private var modelPicker: some View {
-        Picker("Modell", selection: modelBinding) {
-            ForEach(models, id: \.key) { Text($0.label).tag($0.key) }
-        }
-        .pickerStyle(.menu)
-    }
-
     private var speedRow: some View {
         HStack {
             Text("Tempo")
@@ -163,31 +139,6 @@ struct MenuBarView: View {
             .onChange(of: c.speed) { _, _ in c.applyRate() }
             Text(String(format: "%.2fx", c.speed)).font(.caption).monospacedDigit()
         }
-    }
-
-    private var advancedSection: some View {
-        DisclosureGroup("Erweitert", isExpanded: $showAdvanced) {
-            VStack(alignment: .leading, spacing: 6) {
-                HStack {
-                    Text("Temperatur")
-                    Slider(value: $c.temperature, in: 0.3...1.0, step: 0.05) { editing in
-                        if !editing { c.save() }
-                    }
-                    Text(String(format: "%.2f", c.temperature)).font(.caption).monospacedDigit()
-                }
-                HStack {
-                    Text("Wiederholung")
-                    Slider(value: $c.repetitionPenalty, in: 1.0...1.3, step: 0.05) { editing in
-                        if !editing { c.save() }
-                    }
-                    Text(String(format: "%.2f", c.repetitionPenalty)).font(.caption).monospacedDigit()
-                }
-                Text("Niedrigere Temperatur und höhere Wiederholungs-Strafe verkürzen die Ausgabe.")
-                    .font(.caption2).foregroundStyle(.secondary)
-            }
-            .padding(.top, 4)
-        }
-        .font(.caption)
     }
 
     private var permissionRow: some View {
@@ -239,10 +190,10 @@ struct MenuBarView: View {
         }
     }
 
-    /// Generation needs a ready model; saving an already-made file does not.
+    /// Generation needs the Leitstelle; saving an already-made file does not.
     private var canGenerate: Bool {
         switch c.status {
-        case .starting, .downloadingOrLoading, .error: return false
+        case .starting, .connecting, .error: return false
         default: return true
         }
     }
@@ -254,7 +205,7 @@ struct MenuBarView: View {
         case .ready:
             return canGenerate
                 ? "Aktuellen Vorlese-Text als Audiodatei erzeugen"
-                : "Modell lädt noch - gleich als Audiodatei sicherbar"
+                : "Als Audiodatei sicherbar, sobald die Leitstelle erreichbar ist"
         case .generating:
             return "Aufnahme wird erzeugt ..."
         case .available(let meta):
@@ -290,9 +241,5 @@ struct MenuBarView: View {
 
     private var voiceBinding: Binding<String> {
         Binding(get: { c.selectedVoice }, set: { c.selectedVoice = $0; c.save() })
-    }
-
-    private var modelBinding: Binding<String> {
-        Binding(get: { c.model }, set: { c.switchModel($0) })
     }
 }

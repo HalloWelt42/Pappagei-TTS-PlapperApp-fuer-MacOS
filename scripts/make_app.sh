@@ -7,7 +7,7 @@ root="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$root"
 config="${1:-debug}"
 
-VERSION="0.4.1"
+VERSION="0.5.0"
 BUILD="$(git -C "$root" rev-list --count HEAD 2>/dev/null || echo 1)"
 
 swift build -c "$config"
@@ -36,6 +36,8 @@ cat > "${app}/Contents/Info.plist" <<PLIST
     <key>CFBundleShortVersionString</key><string>${VERSION}</string>
     <key>LSMinimumSystemVersion</key><string>14.0</string>
     <key>LSUIElement</key><true/>
+    <key>NSLocalNetworkUsageDescription</key>
+    <string>pappagei holt die gesprochene Sprache von der Leitstelle im eigenen Netz.</string>
     <key>NSAppleEventsUsageDescription</key>
     <string>pappagei liest markierten Text vor.</string>
     <key>PGBackendPath</key>

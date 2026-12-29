@@ -1,15 +1,18 @@
 # pappagei
 
-Natives macOS-Vorlese-Tool: kopierten oder markierten Text lokal auf Apple
-Silicon vorlesen - mit eigener, geklonter Stimme. Engine: Qwen3-TTS via mlx-audio.
+Natives macOS-Vorlese-Tool: kopierten oder markierten Text vorlesen - mit
+eigener, geklonter Stimme. Gerechnet wird im eigenen Netz: Die Sprache kommt vom
+Klondienst der Leitstelle, pappagei selbst lädt kein Modell.
 
 ## Voraussetzungen
 
 - Apple Silicon (M1/M2/M3/...), macOS 14 oder neuer.
 - Command Line Tools (liefern Swift):  `xcode-select --install`
 - Python 3.10+  (z.B. `brew install python`)
-- Optional: `ffmpeg` für MP3 (Import von mp3-Stimmproben und Sichern als MP3;
-  `brew install ffmpeg`); ohne ffmpeg wird als WAV gesichert.
+- Eine erreichbare Leitstelle mit dem Sprechdienst `klangwerk-klonen-8bit` und
+  ein Zugang mit der Fähigkeit `stimme_klonen` (siehe [Leitstelle](#leitstelle)).
+- Optional: `ffmpeg` zum Sichern als MP3 (`brew install ffmpeg`); ohne ffmpeg
+  wird als WAV gesichert.
 
 ## Installation (ein Befehl)
 
@@ -19,10 +22,8 @@ cd Pappagei-TTS-PlapperApp-fuer-MacOS
 ./install.sh
 ```
 
-`install.sh` prüft die Voraussetzungen, legt `backend/.venv` an, installiert die
-Abhängigkeiten, lädt das Standardmodell (Base 0.6B, ~1.2 GB) vor und
-baut `pappagei.app` und installiert sie nach `/Applications`. Mit `./install.sh --no-model` wird das Modell erst beim
-ersten Start geladen.
+`install.sh` prüft die Voraussetzungen und den Zugang zur Leitstelle, legt
+`backend/.venv` an, baut `pappagei.app` und installiert sie nach `/Applications`.
 
 Eine defekte Python-Umgebung (etwa nach Rechnerwechsel oder Python-Update)
 erkennt `install.sh` selbst und erneuert sie - bei Problemen einfach erneut
@@ -33,6 +34,31 @@ Starten:
 ```bash
 open /Applications/pappagei.app
 ```
+
+## Leitstelle
+
+Die Einstellungen stehen in
+`~/Library/Application Support/pappagei/leitstelle.json`:
+
+```json
+{
+  "adresse": "https://leitstelle.example.lan",
+  "schluessel_datei": "~/.config/leitstelle/pappagei.schluessel",
+  "zertifikat": "/Pfad/zur/rootCA.pem",
+  "dienst": "klangwerk-klonen-8bit",
+  "sprache": "auto",
+  "halten_s": 600
+}
+```
+
+Pflicht sind nur `adresse` und `schluessel_datei` (die Datei enthält allein den
+Schlüssel, Rechte 600). `zertifikat` braucht es bei einer eigenen
+Zertifikatsstelle, `sprache` nimmt auch Namen wie `german`, und `halten_s` sagt,
+wie lange der Dienst nach dem Vorlesen geladen bleiben soll. Änderungen gelten
+ab dem nächsten Vorlesen.
+
+Startet der Dienst erst, dauert der erste Satz einige Sekunden; danach beginnt
+der Ton nach etwa einer halben Sekunde.
 
 ## Benutzung
 
@@ -47,17 +73,16 @@ open /Applications/pappagei.app
   & Sicherheit -> Bedienungshilfen; der Menü-Knopf "Berechtigung erteilen"
   führt hin). **Ctrl+Shift+P** pausiert und setzt fort. Manche Browser geben
   die Markierung nicht frei - dort den Zwischenablage-Weg nutzen.
-- Im Menü: Stimme, Modell (1.7B oder 0.6B), Tempo (live, Tonhöhe bleibt), und
-  unter "Erweitert" Temperatur/Wiederholung. Eigene Stimme über "Stimme
-  verwalten" -> WAV/mp3 (~5-7s, klar gesprochen) importieren; dort gibt es je
-  Stimme eine Hörprobe.
+- Im Menü: Stimme und Tempo (live, Tonhöhe bleibt). Eigene Stimme über "Stimme
+  hinzufügen / verwalten" -> WAV/mp3 (~5-7s, klar gesprochen) importieren; dort
+  gibt es je Stimme eine Hörprobe.
 - **Als Audiodatei sichern:** Nach dem Vorlesen erzeugt das Sichern-Symbol
   (Pfeil nach unten) neben Pause/Stopp aus dem zuletzt gelesenen Text eine
   Datei - MP3, wenn ffmpeg vorhanden ist, sonst WAV, immer mit der aktuell
   gewählten Stimme. Ein Klick erzeugt die Aufnahme, danach zeigt der Mauszeiger
   auf dem Symbol Titel, Länge, Größe und Format; ein weiterer Klick öffnet den
-  Speichern-Dialog. Der Titel wird - falls ein lokaler LLM-Dienst läuft - kurz
-  aus dem Inhalt zusammengefasst; ohne LLM bleibt er einfach leer.
+  Speichern-Dialog. Als Titel dienen die ersten Wörter des
+  Textes.
 
 ## Browser-Erweiterung
 
@@ -86,28 +111,25 @@ gewohnt; die Erweiterung übergibt nur den Text an die lokale Schnittstelle
 
 ## Aufbau
 
-- `backend/` - Python-TTS-Sidecar (FastAPI + mlx-audio, Qwen3-TTS Base, Cloning per Sprecher-Encoder):
-  `tts_engine.py`, `voices.py`, `server.py`, `requirements.txt`, `selftest.py`.
+- `backend/` - Python-Dienst (FastAPI): `leitstelle.py` (Verbindung zum
+  Sprechdienst), `voices.py`, `server.py`, `requirements.txt`, `selftest.py`.
 - `Sources/pappagei/` - native Swift-Menüleisten-App (SwiftPM-Paket).
 - `extension/` - Browser-Erweiterung (Vorlese-Knöpfe, Brücke zur App).
-- `scripts/` - `make_app.sh` (App bauen + nach /Applications installieren), `run_backend.sh`, `make_icon.swift`.
+- `scripts/` - `make_app.sh` (App bauen + nach /Applications installieren), `run_backend.sh`, `make_icon.py`.
 - `install.sh` - Einrichtung in einem Schritt.
 
 ## Technik & Status
 
-- Modelle: Qwen3-TTS **Base** - 0.6B (Standard) und 1.7B (höhere Qualität),
-  im Menü umschaltbar, 24 kHz Streaming. **Voice-Cloning** aus Referenz-Audio
-  über den Sprecher-Encoder des Base-Modells - **kein Transkript, kein Whisper**.
+- **Voice-Cloning** aus einer Referenz-Aufnahme, ohne Transkript. Der Ton kommt
+  mit 24 kHz und läuft schon, während der Dienst noch rechnet.
 - Lange Texte werden satzweise synthetisiert und nahtlos gestreamt; das Menü
   zeigt den Fortschritt (Satz x von n). Pause und Stopp greifen während der
   gesamten Wiedergabe, ein Wechsel des Ausgabegeräts (z. B. Kopfhörer) wird
   überlebt und am Satzanfang fortgesetzt.
 - Das Python-Backend wird überwacht: stirbt es, startet die App es automatisch
-  neu; stirbt die App, beendet sich das Backend selbst. Beim ersten
-  Modell-Download zeigt der Status die bereits geladene Datenmenge.
-- Tempo über `AVAudioUnitTimePitch` (Tonhöhe bleibt; der Modell-Parameter `speed`
-  wirkt praktisch nicht).
-- Referenz-Audio: WAV und mp3 (mp3 via ffmpeg/miniaudio).
+  neu; stirbt die App, beendet sich das Backend selbst. Ist die
+  Leitstelle nicht erreichbar, steht der Grund im Menü.
+- Tempo über `AVAudioUnitTimePitch` (Tonhöhe bleibt).
 - Selbsttest:  `(cd backend && .venv/bin/python selftest.py)` -> schreibt `selftest.wav`.
 - **API:** vollständige Referenz in [docs/API.md](docs/API.md), Spezifikation in
   [docs/api.yaml](docs/api.yaml); interaktiv unter `http://127.0.0.1:8765/docs`,
@@ -118,5 +140,5 @@ gewohnt; die Erweiterung übergibt nur den Text an die lokale Schnittstelle
 - Der Dev-Build ist ad-hoc signiert: nach einem Neubau muss eine
   Bedienungshilfen-Freigabe ggf. neu gesetzt werden - für den Zwischenablage-Modus
   ist keine Freigabe nötig.
-- Modelle, `.venv`, Build-Artefakte und erzeugte Audiodateien liegen nicht im Repo
+- `.venv`, Build-Artefakte und erzeugte Audiodateien liegen nicht im Repo
   (siehe `.gitignore`); sie werden lokal von `install.sh` erzeugt.

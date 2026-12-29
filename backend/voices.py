@@ -7,17 +7,21 @@ from __future__ import annotations
 import json
 import shutil
 import uuid
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Dict, List, Optional
-
-from tts_engine import DEFAULT_VOICE, Voice
 
 APP_SUPPORT = Path.home() / "Library" / "Application Support" / "pappagei"
 VOICES_DIR = APP_SUPPORT / "voices"
 INDEX = VOICES_DIR / "index.json"
 
-# Built-in Qwen3-TTS presets (confirmed available: Chelsie, Ethan, Vivian).
-BUILTIN = ["Chelsie", "Ethan", "Vivian"]
+
+@dataclass(frozen=True)
+class Voice:
+    """A voice cloned from a reference clip; the transcript is optional."""
+    name: str
+    ref_audio: str
+    ref_text: Optional[str] = None
 
 
 class VoiceStore:
@@ -43,7 +47,6 @@ class VoiceStore:
         name: str,
         audio_path: str,
         transcript: Optional[str] = None,
-        speaker: str = DEFAULT_VOICE,
     ) -> dict:
         vid = uuid.uuid4().hex[:8]
         dest = VOICES_DIR / f"{vid}{Path(audio_path).suffix.lower()}"
@@ -52,7 +55,6 @@ class VoiceStore:
             "name": name,
             "ref_audio": str(dest),
             "ref_text": transcript,
-            "speaker": speaker,
         }
         self._index[vid] = meta
         self._save()
@@ -70,23 +72,20 @@ class VoiceStore:
         return True
 
     def resolve(self, key: Optional[str]) -> Optional[Voice]:
-        """Resolve a custom voice id, a custom voice name, or a built-in preset."""
+        """Find a voice by id or name; without a key the first one speaks."""
         if not key:
-            return None
+            return next((self._to_voice(m) for m in self._index.values()), None)
         if key in self._index:
             return self._to_voice(self._index[key])
         for meta in self._index.values():
             if meta["name"] == key:
                 return self._to_voice(meta)
-        if key in BUILTIN:
-            return Voice(name=key, speaker=key)
         return None
 
     @staticmethod
     def _to_voice(meta: dict) -> Voice:
         return Voice(
             name=meta["name"],
-            speaker=meta.get("speaker", DEFAULT_VOICE),
             ref_audio=meta["ref_audio"],
             ref_text=meta.get("ref_text"),
         )

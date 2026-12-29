@@ -1,39 +1,49 @@
-"""Self-test: load the default model and synthesize a German sentence.
+"""Self-test: speak a German sentence with the first own voice.
 
 Run from the backend directory:
     .venv/bin/python selftest.py
-Writes selftest.wav and prints load/synthesis timing.
+Writes selftest.wav and prints the time to the first audio and overall.
 """
 from __future__ import annotations
 
+import asyncio
 import time
 import wave
 from pathlib import Path
 
-from tts_engine import Engine, Voice
+from leitstelle import SAMPLE_RATE, Leitstelle
+from voices import VoiceStore
+
+TEXT = "Hallo! Pappagei ist startklar und liest Text vor."
 
 
-def main() -> None:
-    engine = Engine()
-    t0 = time.perf_counter()
-    engine.load()
-    print(f"Modell geladen: {engine.model_key} in {time.perf_counter() - t0:.1f}s, {engine.sample_rate} Hz")
+async def main() -> None:
+    leitstelle = Leitstelle()
+    await leitstelle.check()
+    if not leitstelle.available:
+        raise SystemExit(leitstelle.detail)
+    voice = VoiceStore().resolve(None)
+    if voice is None:
+        raise SystemExit("Noch keine eigene Stimme angelegt")
 
-    voice = Voice("test", speaker="vivian")
-    text = "Hallo! pappagei ist startklar und liest Text vor."
-    t0 = time.perf_counter()
-    pcm = b"".join(engine.synthesize_pcm16(text, voice))
-    dt = time.perf_counter() - t0
-    seconds = len(pcm) / 2 / engine.sample_rate
+    start = time.perf_counter()
+    first = None
+    pcm = b""
+    async for chunk in leitstelle.speak(TEXT, voice):
+        first = first or time.perf_counter() - start
+        pcm += chunk
+    if first is None:
+        raise SystemExit("Kein Ton erzeugt")
 
     out = Path(__file__).with_name("selftest.wav")
     with wave.open(str(out), "wb") as w:
         w.setnchannels(1)
         w.setsampwidth(2)
-        w.setframerate(engine.sample_rate)
+        w.setframerate(SAMPLE_RATE)
         w.writeframes(pcm)
-    print(f"Synthese {dt:.2f}s fuer {seconds:.2f}s Audio (RTF {dt / max(seconds, 1e-6):.2f}); geschrieben: {out.name}")
+    print(f"Stimme {voice.name}: erster Ton nach {first:.2f} s, "
+          f"{len(pcm) / 2 / SAMPLE_RATE:.2f} s Audio in {time.perf_counter() - start:.2f} s; geschrieben: {out.name}")
 
 
 if __name__ == "__main__":
-    main()
+    asyncio.run(main())

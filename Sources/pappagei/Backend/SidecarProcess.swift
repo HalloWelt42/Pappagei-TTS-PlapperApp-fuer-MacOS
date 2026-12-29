@@ -62,10 +62,6 @@ final class SidecarProcess {
         p.arguments = ["-m", "uvicorn", "server:app",
                        "--host", Self.host, "--port", String(Self.port)]
         p.currentDirectoryURL = backendDir
-        var env = ProcessInfo.processInfo.environment
-        env["TOKENIZERS_PARALLELISM"] = "false"
-        env["HF_HUB_DISABLE_PROGRESS_BARS"] = "1"
-        p.environment = env
         if let log {
             p.standardOutput = log
             p.standardError = log
@@ -90,7 +86,7 @@ final class SidecarProcess {
         p.terminationHandler = nil      // intentional shutdown: no exit callback
         process = nil                   // start() may run again right away
         p.terminate()
-        // A hung Metal call can ignore SIGTERM; follow up so the port frees.
+        // An open audio stream can delay the exit; follow up so the port frees.
         DispatchQueue.global().asyncAfter(deadline: .now() + 2) {
             if p.isRunning { kill(p.processIdentifier, SIGKILL) }
         }

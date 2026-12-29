@@ -24,12 +24,10 @@ async function refresh() {
   }
   stopButton.disabled = false;
   const h = resp.health || {};
-  if (h.loading) {
-    showStatus("warn", "Modell wird geladen ...");
-  } else if (h.loaded) {
-    showStatus("ok", "Bereit (Modell " + (h.model || "?") + ")");
+  if (h.loaded) {
+    showStatus("ok", "Bereit");
   } else {
-    showStatus("warn", "Modell noch nicht geladen");
+    showStatus("warn", h.detail || "Leitstelle nicht erreichbar");
   }
 }
 
